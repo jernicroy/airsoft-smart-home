@@ -25,6 +25,17 @@ public final class DeviceDtos {
             String rawDeviceToken
     ) {}
 
+    public record UpdateDeviceDetailsRequest(
+            @NotBlank @Size(max = 120) String displayName,
+            @Size(max = 160) String location
+    ) {}
+
+    public record UpdateDeviceConnectionRequest(@Size(max = 45) String fixedIp) {}
+
+    public enum LanTestStatus { CONNECTED, WRONG_DEVICE, UNREACHABLE, INVALID_RESPONSE, NO_ADDRESS, DISABLED }
+
+    public record LanTestResponse(String ipAddress, LanTestStatus status) {}
+
     public record DeviceSummary(
             String deviceId,
             String displayName,
@@ -36,6 +47,8 @@ public final class DeviceDtos {
             String firmwareVersion,
             String hardwareVersion,
             String lastIp,
+            String lanIpOverride,
+            String lanTargetIp,
             String wifiSsid,
             Integer signalStrength,
             int appliedConfigVersion,

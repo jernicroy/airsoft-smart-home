@@ -122,20 +122,18 @@
                                     <button type="button" class="chip hidden" data-duration="7200" aria-pressed="false">2 hr</button>
                                 </div>
                             </div>
-                            <label class="field short-field">
-                                <span>Duration in seconds</span>
-                                <input type="number" id="manual-duration" min="1" max="7200" value="60" aria-describedby="manual-limit" required>
-                            </label>
+                            <fieldset id="manual-duration" class="duration-field" aria-describedby="manual-limit">
+                                <legend>Duration</legend>
+                            </fieldset>
                             <div class="action-row">
                                 <span id="manual-limit" class="muted small"></span>
                                 <button id="btn-manual-settings" class="btn btn-ghost btn-sm hidden" type="button">Watering settings</button>
                             </div>
                             <details class="advanced">
                                 <summary>Advanced</summary>
-                                <label class="field short-field">
-                                    <span>Queued start expires after (seconds)</span>
-                                    <input type="number" id="command-ttl" min="10" max="300" value="60" required>
-                                </label>
+                                <fieldset id="command-ttl" class="duration-field">
+                                    <legend>Queued start expires after</legend>
+                                </fieldset>
                             </details>
                             <div class="action-row">
                                 <button id="btn-open-valve" class="btn btn-primary" type="button" disabled>Start Watering</button>
@@ -210,74 +208,127 @@
                 </section>
 
                 <section class="page-panel hidden" data-panel="devices">
-                    <div class="card">
-                        <div class="card-header">
-                            <h2>Controllers</h2>
-                            <button id="btn-open-register" class="btn btn-secondary" type="button">Register device</button>
+                    <div class="devices-layout" id="devices-layout">
+                        <div class="card device-directory">
+                            <div class="card-header">
+                                <h2>Controllers</h2>
+                                <button id="btn-open-register" class="btn btn-secondary btn-sm" type="button">Register device</button>
+                            </div>
+                            <label class="field device-search">
+                                <span>Find a controller</span>
+                                <input type="search" id="device-search" placeholder="Name, ID, or location">
+                            </label>
+                            <ul id="controller-list" class="controller-list"></ul>
                         </div>
-                        <ul id="controller-list" class="controller-list"></ul>
-                    </div>
-                    <div id="device-details" class="card hidden">
-                        <div class="card-header">
-                            <div>
-                                <h2 id="details-title">Controller details</h2>
-                                <p id="details-id" class="muted small"></p>
-                            </div>
-                            <button id="btn-sync-rtc" class="btn btn-secondary" type="button">Sync Clock</button>
-                        </div>
-                        <div class="metrics-grid">
-                            <div class="metric">
-                                <span class="label">Clock (<span id="rtc-tz"></span>)</span>
-                                <strong id="rtc-time"></strong>
-                                <span id="rtc-status-text" class="small muted"></span>
-                            </div>
-                            <div class="metric">
-                                <span class="label">Network</span>
-                                <strong id="net-ip"></strong>
-                                <span id="net-signal" class="small muted"></span>
-                            </div>
-                            <div class="metric">
-                                <span class="label">Uptime and Firmware</span>
-                                <strong id="sys-uptime"></strong>
-                                <span id="sys-fw" class="small muted"></span>
-                            </div>
-                            <div class="metric">
-                                <span class="label">Configuration</span>
-                                <strong id="cfg-version-summary"></strong>
-                                <span id="cfg-sync-status" class="small muted"></span>
-                            </div>
-                        </div>
-                    </div>
-                    <div id="controller-settings" class="card hidden" tabindex="-1" aria-labelledby="controller-settings-title">
-                        <div class="card-header"><h2 id="controller-settings-title">Watering settings</h2></div>
-                        <fieldset id="controller-settings-fields" class="config-fields" disabled>
-                            <div>
-                                <label class="switch-field master-switch">
-                                    <input type="checkbox" id="cfg-enabled" aria-describedby="watering-control-help">
-                                    <span>Allow watering</span>
-                                </label>
-                                <p id="watering-control-help" class="settings-help muted small">Applies to every schedule and manual start on this controller.</p>
-                            </div>
-                            <details class="advanced">
-                                <summary>Advanced controller settings</summary>
-                                <div class="settings-grid">
-                                    <label class="field">
-                                        <span>Maximum time per run (seconds)</span>
-                                        <input type="number" id="cfg-max-duration" min="1" max="7200" value="7200" required>
-                                    </label>
-                                    <label class="field">
-                                        <span>Heartbeat interval (seconds)</span>
-                                        <input type="number" id="cfg-heartbeat" min="10" max="3600" value="60" required>
-                                    </label>
+
+                        <section id="device-details" class="card device-settings hidden" aria-labelledby="details-title">
+                            <button id="btn-back-to-devices" class="btn btn-ghost btn-sm device-back" type="button">Back to devices</button>
+                            <div class="card-header">
+                                <div>
+                                    <h2 id="details-title" tabindex="-1">Controller settings</h2>
+                                    <p id="details-id" class="muted small"></p>
                                 </div>
-                            </details>
-                            <p id="settings-schedule-impact" class="planning-note hidden"></p>
-                        </fieldset>
-                        <p id="settings-error-banner" class="form-error hidden" role="alert"></p>
-                        <div class="save-row">
-                            <span id="settings-unsaved-label" class="muted small hidden">Unsaved changes</span>
-                            <button id="btn-save-settings" class="btn btn-primary" type="button" disabled>Save settings</button>
-                        </div>
+                                <span id="device-panel-status" class="pill pill-neutral"></span>
+                            </div>
+                            <div class="device-tabs" role="tablist" aria-label="Controller settings">
+                                <button id="device-tab-details" type="button" role="tab" aria-selected="true" aria-controls="device-settings-details" data-device-tab="details">Details</button>
+                                <button id="device-tab-connection" type="button" role="tab" aria-selected="false" aria-controls="device-settings-connection" tabindex="-1" data-device-tab="connection">Connection</button>
+                                <button id="device-tab-watering" type="button" role="tab" aria-selected="false" aria-controls="controller-settings" tabindex="-1" data-device-tab="watering">Watering</button>
+                            </div>
+
+                            <div id="device-settings-details" class="device-tab-panel" role="tabpanel" aria-labelledby="device-tab-details">
+                                <form id="device-details-form" class="stack">
+                                    <div class="settings-grid">
+                                        <label class="field">
+                                            <span>Name</span>
+                                            <input type="text" id="device-display-name" maxlength="120" required>
+                                        </label>
+                                        <label class="field">
+                                            <span>Location</span>
+                                            <input type="text" id="device-location" maxlength="160">
+                                        </label>
+                                    </div>
+                                    <div class="metrics-grid">
+                                        <div class="metric">
+                                            <span class="label">Firmware</span>
+                                            <strong id="sys-fw"></strong>
+                                            <span id="sys-uptime" class="small muted"></span>
+                                        </div>
+                                        <div class="metric">
+                                            <span class="label">Last seen</span>
+                                            <strong id="device-last-seen"></strong>
+                                        </div>
+                                        <div class="metric">
+                                            <span class="label">Clock (<span id="rtc-tz"></span>)</span>
+                                            <strong id="rtc-time"></strong>
+                                            <span id="rtc-status-text" class="small muted"></span>
+                                        </div>
+                                    </div>
+                                    <p id="device-details-error" class="form-error hidden" role="alert"></p>
+                                    <div class="save-row">
+                                        <button id="btn-sync-rtc" class="btn btn-secondary" type="button">Sync Clock</button>
+                                        <button id="btn-save-details" class="btn btn-primary" type="submit" disabled>Save details</button>
+                                    </div>
+                                </form>
+                            </div>
+
+                            <div id="device-settings-connection" class="device-tab-panel hidden" role="tabpanel" aria-labelledby="device-tab-connection">
+                                <form id="device-connection-form" class="stack">
+                                    <label class="field">
+                                        <span>LAN address</span>
+                                        <select id="device-ip-mode">
+                                            <option value="automatic">Automatic</option>
+                                            <option value="fixed">Fixed IP</option>
+                                        </select>
+                                    </label>
+                                    <label class="field hidden" id="device-ip-field">
+                                        <span>Fixed IPv4 address</span>
+                                        <input type="text" id="device-fixed-ip" maxlength="15" placeholder="192.168.1.20" disabled>
+                                    </label>
+                                    <div class="metrics-grid">
+                                        <div class="metric">
+                                            <span class="label">Controller reported</span>
+                                            <strong id="net-ip"></strong>
+                                            <span id="net-signal" class="small muted"></span>
+                                        </div>
+                                        <div class="metric">
+                                            <span class="label">Server LAN target</span>
+                                            <strong id="lan-target-ip"></strong>
+                                        </div>
+                                    </div>
+                                    <p id="device-connection-feedback" class="muted small hidden" role="status"></p>
+                                    <div class="save-row">
+                                        <button id="btn-test-connection" class="btn btn-secondary" type="button">Test connection</button>
+                                        <button id="btn-save-connection" class="btn btn-primary" type="submit" disabled>Save connection</button>
+                                    </div>
+                                </form>
+                            </div>
+
+                            <div id="controller-settings" class="device-tab-panel hidden" role="tabpanel" aria-labelledby="device-tab-watering">
+                                <fieldset id="controller-settings-fields" class="config-fields" disabled>
+                                    <div>
+                                        <label class="switch-field master-switch">
+                                            <input type="checkbox" id="cfg-enabled" aria-describedby="watering-control-help">
+                                            <span>Allow watering</span>
+                                        </label>
+                                        <p id="watering-control-help" class="settings-help muted small">Applies to every schedule and manual start.</p>
+                                    </div>
+                                    <fieldset id="cfg-max-duration" class="duration-field"><legend>Maximum time per run</legend></fieldset>
+                                    <fieldset id="cfg-heartbeat" class="duration-field"><legend>Heartbeat interval</legend></fieldset>
+                                    <div class="metric">
+                                        <span class="label">Controller sync</span>
+                                        <strong id="cfg-version-summary"></strong>
+                                        <span id="cfg-sync-status" class="small muted"></span>
+                                    </div>
+                                    <p id="settings-schedule-impact" class="planning-note hidden"></p>
+                                </fieldset>
+                                <p id="settings-error-banner" class="form-error hidden" role="alert"></p>
+                                <div class="save-row">
+                                    <span id="settings-unsaved-label" class="muted small hidden">Unsaved changes</span>
+                                    <button id="btn-save-settings" class="btn btn-primary" type="button" disabled>Save watering settings</button>
+                                </div>
+                            </div>
+                        </section>
                     </div>
                 </section>
             </main>

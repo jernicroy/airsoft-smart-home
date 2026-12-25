@@ -73,6 +73,9 @@ public class DeviceEntity {
     @Column(name = "last_ip", length = 45)
     private String lastIp;
 
+    @Column(name = "lan_ip_override", length = 15)
+    private String lanIpOverride;
+
     @Column(name = "wifi_ssid", length = 64)
     private String wifiSsid;
 
@@ -161,6 +164,8 @@ public class DeviceEntity {
     public void setUptimeSeconds(Long uptimeSeconds) { this.uptimeSeconds = uptimeSeconds; }
     public String getLastIp() { return lastIp; }
     public void setLastIp(String lastIp) { this.lastIp = lastIp; }
+    public String getLanIpOverride() { return lanIpOverride; }
+    public void setLanIpOverride(String lanIpOverride) { this.lanIpOverride = lanIpOverride; }
     public String getWifiSsid() { return wifiSsid; }
     public void setWifiSsid(String wifiSsid) { this.wifiSsid = wifiSsid; }
     public Integer getSignalStrength() { return signalStrength; }

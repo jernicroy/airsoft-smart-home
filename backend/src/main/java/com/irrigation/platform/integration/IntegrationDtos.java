@@ -1,5 +1,6 @@
 package com.irrigation.platform.integration;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.irrigation.platform.command.CommandType;
 import com.irrigation.platform.config.ConfigDtos.EspConfigPayload;
 import com.irrigation.platform.run.WateringRunDtos.RunLogReport;
@@ -29,6 +30,7 @@ public final class IntegrationDtos {
             String dateTime
     ) {}
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record WateringSnapshot(
             boolean active,
             boolean valveCommandedOpen,

@@ -75,6 +75,77 @@ class EndToEndFlowIntegrationTest {
     }
 
     @Test
+    void editsDeviceDetailsAndKeepsTheFixedLanAddressSeparateFromHeartbeats() throws Exception {
+        MvcResult login = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"username":"admin","password":"test-password"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+        MockHttpSession session = (MockHttpSession) login.getRequest().getSession(false);
+        MvcResult me = mockMvc.perform(get("/api/v1/auth/me").session(session)).andReturn();
+        Cookie csrf = me.getResponse().getCookie("XSRF-TOKEN");
+        assertThat(csrf).isNotNull();
+
+        String url = "/api/v1/devices/ESP-LAN-02";
+        MvcResult registration = mockMvc.perform(post("/api/v1/devices")
+                        .session(session).cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"deviceId":"ESP-LAN-02","displayName":"Courtyard","timezone":"Asia/Kolkata"}
+                                """))
+                .andExpect(status().isCreated()).andReturn();
+        String token = objectMapper.readTree(registration.getResponse().getContentAsString()).get("rawDeviceToken").asText();
+
+        mockMvc.perform(put(url + "/details")
+                        .session(session).cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"Terrace controller","location":"Terrace"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.displayName").value("Terrace controller"))
+                .andExpect(jsonPath("$.location").value("Terrace"));
+
+        mockMvc.perform(put(url + "/connection")
+                        .session(session).cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"fixedIp\":\"127.0.0.1\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(put(url + "/connection")
+                        .session(session).cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"fixedIp\":\"192.168.31.130\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lanIpOverride").value("192.168.31.130"))
+                .andExpect(jsonPath("$.lanTargetIp").value("192.168.31.130"));
+
+        mockMvc.perform(post("/api/device/heartbeat")
+                        .header("X-Device-Token", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"deviceId":"ESP-LAN-02","network":{"connected":true,"ipAddress":"192.168.31.131"}}
+                                """))
+                .andExpect(status().isOk());
+        mockMvc.perform(post(url + "/connection/test")
+                        .session(session).cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"fixedIp\":\"192.168.31.132\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ipAddress").value("192.168.31.132"))
+                .andExpect(jsonPath("$.status").value("DISABLED"));
+        mockMvc.perform(get(url).session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lastIp").value("192.168.31.131"))
+                .andExpect(jsonPath("$.lanTargetIp").value("192.168.31.130"));
+
+        mockMvc.perform(put(url + "/connection")
+                        .session(session).cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"fixedIp\":null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lanIpOverride").doesNotExist())
+                .andExpect(jsonPath("$.lanTargetIp").value("192.168.31.131"));
+    }
+
+    @Test
     void syncsRecordedRunsWithoutDuplicatesAndPreservesUnknownStopTime() throws Exception {
         String heartbeat = """
                 {

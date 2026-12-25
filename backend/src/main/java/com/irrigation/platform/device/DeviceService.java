@@ -5,6 +5,7 @@ import com.irrigation.platform.common.TokenUtils;
 import com.irrigation.platform.device.DeviceDtos.DeviceSummary;
 import com.irrigation.platform.device.DeviceDtos.RegisterDeviceRequest;
 import com.irrigation.platform.device.DeviceDtos.RegisterDeviceResponse;
+import com.irrigation.platform.device.DeviceDtos.UpdateDeviceDetailsRequest;
 import com.irrigation.platform.integration.IntegrationDtos.RtcSnapshot;
 import com.irrigation.platform.integration.IntegrationDtos.WateringSnapshot;
 import org.springframework.beans.factory.annotation.Value;
@@ -45,6 +46,21 @@ public class DeviceService {
     @Transactional(readOnly = true)
     public DeviceSummary getDeviceSummary(String deviceId) {
         DeviceEntity device = requireByDeviceId(deviceId);
+        return toSummary(device, Instant.now());
+    }
+
+    @Transactional
+    public DeviceSummary updateDetails(String deviceId, UpdateDeviceDetailsRequest request) {
+        DeviceEntity device = requireByDeviceIdForUpdate(deviceId);
+        device.setDisplayName(request.displayName().trim());
+        device.setLocation(request.location() == null || request.location().isBlank() ? null : request.location().trim());
+        return toSummary(device, Instant.now());
+    }
+
+    @Transactional
+    public DeviceSummary updateConnection(String deviceId, String fixedIp) {
+        DeviceEntity device = requireByDeviceIdForUpdate(deviceId);
+        device.setLanIpOverride(DeviceLanAddress.fixedIp(fixedIp));
         return toSummary(device, Instant.now());
     }
 
@@ -133,6 +149,8 @@ public class DeviceService {
                 d.getFirmwareVersion(),
                 d.getHardwareVersion(),
                 d.getLastIp(),
+                d.getLanIpOverride(),
+                DeviceLanAddress.targetIp(d.getLanIpOverride(), d.getLastIp()),
                 d.getWifiSsid(),
                 d.getSignalStrength(),
                 d.getAppliedConfigVersion(),

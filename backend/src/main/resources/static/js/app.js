@@ -22,6 +22,12 @@ const state = {
     devices: [],
     selectedDeviceId: null,
     device: null,
+    devicePanelOpen: false,
+    deviceTab: "details",
+    deviceDirty: false,
+    deviceSaving: false,
+    connectionTesting: false,
+    connectionEditVersion: 0,
     config: null,
     configDraft: null,
     configDirty: false,
@@ -42,6 +48,42 @@ const $ = (id) => document.getElementById(id);
 const menu = document.querySelector(".app-nav");
 const pageLinks = document.querySelectorAll("a[data-page]");
 const durationFields = [$("sched-hours"), $("sched-minutes"), $("sched-seconds")];
+const manualDurationFields = makeDurationFields("manual-duration", 60);
+const commandExpiryFields = makeDurationFields("command-ttl", 60);
+const wateringLimitFields = makeDurationFields("cfg-max-duration", maxDurationSeconds);
+const heartbeatFields = makeDurationFields("cfg-heartbeat", 60);
+const deviceTabs = [...document.querySelectorAll("[data-device-tab]")];
+
+function makeDurationFields(id, seconds) {
+    const row = makeText("div", "duration-parts", "");
+    const fields = ["Hours", "Minutes", "Seconds"].map((unit, index) => {
+        const label = makeText("label", "field", "");
+        const input = document.createElement("input");
+        input.id = id + "-" + unit.toLowerCase();
+        input.type = "number";
+        input.inputMode = "numeric";
+        input.min = 0;
+        input.max = index === 0 ? 23 : 59;
+        input.required = true;
+        label.append(makeText("span", "", unit), input);
+        row.append(label);
+        return input;
+    });
+    $(id).append(row);
+    writeDuration(fields, seconds);
+    return fields;
+}
+
+function writeDuration(fields, seconds) {
+    const parts = timeParts(seconds);
+    fields.forEach((field, index) => { field.value = parts[index]; });
+}
+
+function readDuration(fields) {
+    if (!fields.every((field) => field.validity.valid)) return NaN;
+    const [hours, minutes, seconds] = fields.map((field) => field.valueAsNumber);
+    return hours * 3600 + minutes * 60 + seconds;
+}
 
 function getCsrfToken() {
     const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
@@ -138,6 +180,8 @@ function showMessage(id, message, isError = false) {
 
 function showLoginView() {
     state.authenticated = false;
+    state.devicePanelOpen = false;
+    resetDeviceEdit();
     state.device = null;
     state.config = null;
     state.commands = [];
@@ -188,11 +232,11 @@ function readRoute(preferredDevice) {
 }
 
 function canLeavePage() {
-    if (state.configSaving) {
+    if (state.configSaving || state.deviceSaving) {
         toast("Saving changes. Please wait.");
         return false;
     }
-    return !state.configDirty || window.confirm("Discard your unsaved changes?");
+    return (!state.configDirty && !state.deviceDirty) || window.confirm("Discard your unsaved changes?");
 }
 
 async function setRoute({ page, deviceId }, mode = "push") {
@@ -217,6 +261,9 @@ async function setRoute({ page, deviceId }, mode = "push") {
         if (mode !== "replace" || activeModal?.id !== "register-modal") closeModal(false);
         state.configDraft = null;
         state.configDirty = false;
+        state.devicePanelOpen = false;
+        state.deviceTab = "details";
+        resetDeviceEdit();
         showMessage("config-error-banner", "");
         showMessage("settings-error-banner", "");
     }
@@ -245,12 +292,17 @@ async function setRoute({ page, deviceId }, mode = "push") {
 
 async function loadDevices(preferredDevice) {
     state.devices = await apiFetch("/api/v1/devices");
+    renderDeviceSelector();
+    await setRoute(readRoute(preferredDevice), "replace");
+}
+
+function renderDeviceSelector() {
     const select = $("device-select");
     select.replaceChildren();
     for (const device of state.devices) select.add(new Option(device.displayName, device.deviceId));
     if (!state.devices.length) select.add(new Option("No controllers", ""));
     select.disabled = !state.devices.length;
-    await setRoute(readRoute(preferredDevice), "replace");
+    select.value = state.selectedDeviceId || "";
 }
 
 function renderRoute() {
@@ -289,19 +341,28 @@ async function refreshSelectedDevice() {
     if (!state.authenticated || !deviceId) return;
     const requestId = ++state.refreshRequest;
     const endpoint = "/api/v1/devices/" + encodeURIComponent(deviceId);
-    const [device, config, commands] = await Promise.all([
-        apiFetch(endpoint),
+    const directory = state.page === "devices";
+    const [snapshot, config, commands] = await Promise.all([
+        apiFetch(directory ? "/api/v1/devices" : endpoint),
         apiFetch(endpoint + "/config"),
         apiFetch(endpoint + "/commands")
     ]);
     if (requestId !== state.refreshRequest || !state.authenticated || deviceId !== state.selectedDeviceId) return;
+    const device = directory ? snapshot.find((item) => item.deviceId === deviceId) : snapshot;
+    if (!device) return;
 
     const configChanged = state.config?.configVersion !== config.configVersion
         || JSON.stringify(state.config?.schedules) !== JSON.stringify(config.schedules);
     const commandsChanged = JSON.stringify(state.commands) !== JSON.stringify(commands);
-    const controller = state.devices.find((item) => item.deviceId === deviceId);
-    const availabilityChanged = controller?.availability !== device.availability;
-    if (controller) Object.assign(controller, device);
+    if (directory) {
+        const previousOptions = state.devices.map(({deviceId, displayName}) => [deviceId, displayName]);
+        state.devices = snapshot;
+        const nextOptions = state.devices.map(({deviceId, displayName}) => [deviceId, displayName]);
+        if (JSON.stringify(previousOptions) !== JSON.stringify(nextOptions)) renderDeviceSelector();
+    } else {
+        const controller = state.devices.find((item) => item.deviceId === deviceId);
+        if (controller) Object.assign(controller, device);
+    }
     state.device = device;
     state.config = config;
     state.commands = commands;
@@ -315,7 +376,7 @@ async function refreshSelectedDevice() {
         if (commandsChanged) renderCommands();
         if (state.runHistoryBeforeId === null || !state.runHistory) await refreshRunHistory();
     }
-    if (state.page === "devices" && availabilityChanged) renderDeviceList();
+    if (state.page === "devices") renderDeviceList();
 }
 
 function renderSelectedDevice() {
@@ -342,19 +403,17 @@ function renderSelectedDevice() {
         $("schedule-live-elapsed").textContent = durationLabel(device.wateringElapsedSeconds) + " elapsed of "
             + durationLabel(device.wateringDurationSeconds) + " at last report";
     }
-    $("device-details").classList.toggle("hidden", !device);
-    $("details-title").textContent = device?.displayName || "Controller details";
-    $("details-id").textContent = device?.deviceId || "";
     $("rtc-tz").textContent = device?.timezone || "";
     $("rtc-time").textContent = device?.rtcDateTime?.replace("T", " ") || "Unavailable";
     $("rtc-status-text").textContent = device?.rtcAvailable ? (device.rtcTimeValid ? "Clock valid" : "Time invalid") : "Clock unavailable";
     $("net-ip").textContent = device?.lastIp || "Unavailable";
     $("net-signal").textContent = device?.wifiSsid
         ? device.wifiSsid + (device.signalStrength == null ? "" : " · " + device.signalStrength + " dBm") : "";
-    $("sys-uptime").textContent = device?.uptimeSeconds == null ? "Unavailable" : device.uptimeSeconds + " s";
+    $("sys-uptime").textContent = device?.uptimeSeconds == null ? "" : durationLabel(device.uptimeSeconds) + " uptime";
     $("sys-fw").textContent = device?.firmwareVersion ? "Firmware " + device.firmwareVersion : "";
     renderCommandControls();
     updateCountdownUi();
+    if (state.page === "devices") renderDeviceSettings();
 }
 
 function renderCommandControls() {
@@ -372,7 +431,6 @@ function renderCommandControls() {
     $("btn-open-valve").disabled = !state.device || valveOpen || stopping || pendingStop || state.sending.has(deviceId + ":OPEN_VALVE");
     $("btn-sync-rtc").disabled = !state.device || valveOpen || state.sending.has(deviceId + ":SYNC_RTC");
     const maxDuration = state.config?.maxWateringDurationSeconds ?? maxDurationSeconds;
-    $("manual-duration").max = maxDuration;
     $("manual-limit").textContent = "Controller limit " + durationLabel(maxDuration);
     $("btn-manual-settings").classList.toggle("hidden", maxDuration >= maxDurationSeconds);
     for (const button of presetButtons) {
@@ -417,14 +475,13 @@ function prepareConfigDraft() {
         const { enabled, maxWateringDurationSeconds, heartbeatIntervalSeconds, schedules } = state.config;
         state.configDraft = { enabled, maxWateringDurationSeconds, heartbeatIntervalSeconds, schedules: (schedules || []).map((schedule) => ({ ...schedule })) };
         $("cfg-enabled").checked = enabled;
-        $("cfg-max-duration").value = maxWateringDurationSeconds;
-        $("cfg-heartbeat").value = heartbeatIntervalSeconds;
+        writeDuration(wateringLimitFields, maxWateringDurationSeconds);
+        writeDuration(heartbeatFields, heartbeatIntervalSeconds);
         if (state.page === "schedules") renderScheduleList();
     } else if (!state.configDraft && state.page === "schedules") {
         $("schedule-list").replaceChildren(makeText("p", "empty-state", "Loading schedules…"));
         $("schedule-planning-note").classList.add("hidden");
     }
-    $("controller-settings").classList.toggle("hidden", !state.configDraft);
     updateSaveControls();
 }
 
@@ -446,7 +503,7 @@ function showScheduleImpact() {
     const previous = state.config?.maxWateringDurationSeconds;
     const next = state.configDraft?.maxWateringDurationSeconds;
     const schedules = state.configDraft?.schedules || [];
-    const affected = previous !== next && $("cfg-max-duration").validity.valid
+    const affected = previous !== next && next >= 1 && next <= maxDurationSeconds
         ? schedules.filter((schedule) => schedule.enabled && isPlanOnly(schedule, previous) !== isPlanOnly(schedule, next)).length
         : 0;
     const label = affected === 1 ? "1 daily schedule" : affected + " daily schedules";
@@ -520,25 +577,178 @@ function renderScheduleList() {
 
 function renderDeviceList() {
     const list = $("controller-list");
+    const focusedId = list.contains(document.activeElement) ? document.activeElement.dataset.deviceId : null;
+    const search = $("device-search").value.trim().toLowerCase();
+    const devices = state.devices.filter((device) =>
+        [device.deviceId, device.displayName, device.location].some((value) => value?.toLowerCase().includes(search))
+    );
     list.replaceChildren();
-    if (!state.devices.length) list.append(makeText("li", "empty-state", "No controllers yet. Register a device to get started."));
-    for (const device of state.devices) {
-        const selected = device.deviceId === state.selectedDeviceId;
-        const item = makeText("li", "controller-item" + (selected ? " selected" : ""), "");
+    if (!devices.length) {
+        list.append(makeText("li", "empty-state", state.devices.length ? "No controllers match your search." : "No controllers yet."));
+    }
+    for (const device of devices) {
+        const item = document.createElement("li");
+        const button = makeText("button", "controller-choice", "");
+        button.type = "button";
+        button.dataset.deviceId = device.deviceId;
+        button.setAttribute("aria-label", "Select " + device.displayName);
+        if (device.deviceId === state.selectedDeviceId) button.setAttribute("aria-current", "true");
         const text = makeText("div", "controller-label", "");
         text.append(makeText("strong", "", device.displayName),
-            makeText("span", "small muted", [device.deviceId, device.location, availabilityLabels[device.availability]].filter(Boolean).join(" · ")));
-        item.append(text);
-        if (selected) {
-            item.append(makeText("span", "pill pill-ok", "Selected"));
-        } else {
-            const button = makeText("button", "btn btn-ghost btn-sm", "Select");
-            button.type = "button";
-            button.setAttribute("aria-label", "Select " + device.displayName);
-            button.addEventListener("click", () => setRoute({ page: "devices", deviceId: device.deviceId }));
-            item.append(button);
-        }
+            makeText("span", "small muted", [device.deviceId, device.location].filter(Boolean).join(" · ")),
+            makeText("span", "small muted", [device.lastIp, device.lastSeenAt ? formatRelativeTime(device.lastSeenAt) : null]
+                .filter(Boolean).join(" · ")));
+        button.append(text, makeText("span", availabilityPillClass(device.availability), availabilityLabels[device.availability] || ""));
+        button.addEventListener("click", () => openDeviceSettings(device.deviceId));
+        item.append(button);
         list.append(item);
+        if (device.deviceId === focusedId) button.focus({ preventScroll: true });
+    }
+}
+
+function resetDeviceEdit() {
+    state.deviceDirty = false;
+    clearConnectionTest();
+    showMessage("device-details-error", "");
+}
+
+function clearConnectionTest() {
+    ++state.connectionEditVersion;
+    state.connectionTesting = false;
+    showMessage("device-connection-feedback", "");
+}
+
+function renderDeviceSettings() {
+    const device = state.device;
+    $("devices-layout").classList.toggle("device-panel-open", state.devicePanelOpen && !!device);
+    $("device-details").classList.toggle("hidden", !device);
+    if (!device) return;
+
+    $("details-title").textContent = device.displayName;
+    $("details-id").textContent = device.deviceId;
+    $("device-panel-status").className = availabilityPillClass(device.availability);
+    $("device-panel-status").textContent = availabilityLabels[device.availability] || "";
+    $("device-last-seen").textContent = device.lastSeenAt ? formatClock(device.lastSeenAt) : "Never";
+    $("lan-target-ip").textContent = device.lanTargetIp || "No LAN target";
+    for (const tab of deviceTabs) {
+        const selected = tab.dataset.deviceTab === state.deviceTab;
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+        $(tab.getAttribute("aria-controls")).classList.toggle("hidden", !selected);
+    }
+    if (!state.deviceDirty && !state.deviceSaving) {
+        $("device-display-name").value = device.displayName;
+        $("device-location").value = device.location || "";
+        $("device-ip-mode").value = device.lanIpOverride ? "fixed" : "automatic";
+        $("device-fixed-ip").value = device.lanIpOverride || "";
+    }
+    updateDeviceEditControls();
+}
+
+function updateDeviceEditControls() {
+    const fixed = $("device-ip-mode").value === "fixed";
+    $("device-ip-field").classList.toggle("hidden", !fixed);
+    $("device-fixed-ip").disabled = !fixed || state.deviceSaving;
+    $("device-fixed-ip").required = fixed;
+    for (const id of ["device-display-name", "device-location", "device-ip-mode"]) {
+        $(id).disabled = state.deviceSaving;
+    }
+    $("btn-save-details").disabled = !state.deviceDirty || state.deviceSaving;
+    $("btn-save-connection").disabled = !state.deviceDirty || state.deviceSaving;
+    $("btn-test-connection").disabled = state.deviceSaving || state.connectionTesting;
+    $("btn-test-connection").textContent = state.connectionTesting ? "Testing…" : "Test connection";
+}
+
+function selectDeviceTab(tab) {
+    if (state.deviceTab === tab) return true;
+    if (!canLeavePage()) return false;
+    state.deviceTab = tab;
+    state.configDraft = null;
+    state.configDirty = false;
+    resetDeviceEdit();
+    renderDeviceSettings();
+    renderConfigMeta();
+    prepareConfigDraft();
+    return true;
+}
+
+async function openDeviceSettings(deviceId, tab = "details") {
+    if (!deviceId) return;
+    await setRoute({ page: "devices", deviceId });
+    if (state.page !== "devices" || state.selectedDeviceId !== deviceId || !selectDeviceTab(tab)) return;
+    state.devicePanelOpen = true;
+    renderDeviceSettings();
+    $("details-title").focus({ preventScroll: true });
+    if (matchMedia("(max-width: 760px)").matches) $("device-details").scrollIntoView();
+}
+
+async function saveDeviceEdit(tab, body) {
+    if (!state.selectedDeviceId || state.deviceSaving) return;
+    const errorId = tab === "details" ? "device-details-error" : "device-connection-feedback";
+    const deviceId = state.selectedDeviceId;
+    state.deviceSaving = true;
+    updateDeviceEditControls();
+    showMessage(errorId, "");
+    try {
+        const device = await apiFetch("/api/v1/devices/" + encodeURIComponent(deviceId) + "/" + tab, {
+            method: "PUT",
+            body: JSON.stringify(body)
+        });
+        if (!state.authenticated || state.selectedDeviceId !== deviceId) return;
+        ++state.refreshRequest;
+        state.device = device;
+        state.devices = state.devices.map((item) => item.deviceId === deviceId ? device : item);
+        state.deviceDirty = false;
+        renderDeviceSelector();
+        renderDeviceList();
+        toast(tab === "details" ? "Controller details saved." : "Connection settings saved.");
+    } catch (error) {
+        showMessage(errorId, error.message, true);
+    } finally {
+        state.deviceSaving = false;
+        renderSelectedDevice();
+    }
+}
+
+const connectionResults = {
+    CONNECTED: "Controller verified",
+    WRONG_DEVICE: "A different controller answered",
+    UNREACHABLE: "The address did not respond",
+    INVALID_RESPONSE: "The address did not return a controller status",
+    NO_ADDRESS: "The controller has not reported a private LAN address",
+    DISABLED: "Direct LAN delivery is disabled on the server"
+};
+
+function connectionRequest() {
+    return { fixedIp: $("device-ip-mode").value === "fixed" ? $("device-fixed-ip").value.trim() : null };
+}
+
+async function testDeviceConnection() {
+    if (!state.selectedDeviceId || !$("device-connection-form").reportValidity() || state.connectionTesting) return;
+    const body = connectionRequest();
+    if (body.fixedIp === "") {
+        showMessage("device-connection-feedback", "Enter a fixed IP address.", true);
+        return;
+    }
+    const version = ++state.connectionEditVersion;
+    state.connectionTesting = true;
+    updateDeviceEditControls();
+    showMessage("device-connection-feedback", "");
+    try {
+        const test = await apiFetch("/api/v1/devices/" + encodeURIComponent(state.selectedDeviceId) + "/connection/test", {
+            method: "POST",
+            body: JSON.stringify(body)
+        });
+        if (state.connectionEditVersion !== version) return;
+        showMessage("device-connection-feedback", connectionResults[test.status]
+            + (test.ipAddress ? " · " + test.ipAddress : ""), test.status !== "CONNECTED");
+    } catch (error) {
+        if (state.connectionEditVersion === version) showMessage("device-connection-feedback", error.message, true);
+    } finally {
+        if (state.connectionEditVersion === version) {
+            state.connectionTesting = false;
+            updateDeviceEditControls();
+        }
     }
 }
 
@@ -760,13 +970,11 @@ function updateScheduleForm() {
 }
 
 function setScheduleDuration(seconds) {
-    const parts = timeParts(seconds);
-    durationFields.forEach((field, index) => { field.value = parts[index]; });
+    writeDuration(durationFields, seconds);
 }
 
 function getScheduleDuration() {
-    const [hours, minutes, seconds] = durationFields.map((field) => field.valueAsNumber);
-    return hours * 3600 + minutes * 60 + seconds;
+    return readDuration(durationFields);
 }
 
 function draftLimitForSchedule(duration) {
@@ -850,7 +1058,7 @@ window.addEventListener("popstate", () => {
     setRoute(readRoute(), "pop");
 });
 window.addEventListener("beforeunload", (event) => {
-    if (!state.configDirty) return;
+    if (!state.configDirty && !state.deviceDirty) return;
     event.preventDefault();
     event.returnValue = "";
 });
@@ -899,7 +1107,8 @@ $("btn-logout").addEventListener("click", async () => {
 });
 
 $("device-select").addEventListener("change", (event) => {
-    setRoute({ page: state.page, deviceId: event.target.value });
+    if (state.page === "devices") openDeviceSettings(event.target.value);
+    else setRoute({ page: state.page, deviceId: event.target.value });
 });
 
 $("btn-refresh").addEventListener("click", async () => {
@@ -913,31 +1122,36 @@ $("btn-refresh").addEventListener("click", async () => {
 
 const presetButtons = document.querySelectorAll("[data-duration]");
 function updatePresets() {
+    const duration = readDuration(manualDurationFields);
     for (const button of presetButtons) {
-        const selected = button.dataset.duration === $("manual-duration").value;
+        const selected = Number(button.dataset.duration) === duration;
         button.classList.toggle("active", selected);
         button.setAttribute("aria-pressed", String(selected));
     }
 }
 for (const button of presetButtons) {
     button.addEventListener("click", () => {
-        $("manual-duration").value = button.dataset.duration;
+        writeDuration(manualDurationFields, Number(button.dataset.duration));
         updatePresets();
     });
 }
 $("manual-duration").addEventListener("input", updatePresets);
 
 $("btn-open-valve").addEventListener("click", () => {
-    const duration = $("manual-duration");
-    const expiry = $("command-ttl");
-    if (!duration.reportValidity()) return;
-    if (!expiry.checkValidity()) {
-        expiry.closest("details").open = true;
-        expiry.reportValidity();
+    const duration = readDuration(manualDurationFields);
+    const expiry = readDuration(commandExpiryFields);
+    const maxDuration = state.config?.maxWateringDurationSeconds ?? maxDurationSeconds;
+    if (!Number.isFinite(duration) || duration < 1 || duration > maxDuration) {
+        showMessage("manual-feedback", "Choose a duration from 1 sec to " + durationLabel(maxDuration) + ".", true);
         return;
     }
-    state.pendingOpen = { durationSeconds: duration.valueAsNumber, ttlSeconds: expiry.valueAsNumber };
-    $("confirm-open-text").textContent = "Start watering on " + state.device.displayName + " for " + durationLabel(duration.valueAsNumber) + "?";
+    if (!Number.isFinite(expiry) || expiry < 10 || expiry > 300) {
+        $("command-ttl").closest("details").open = true;
+        showMessage("manual-feedback", "Choose a queued start expiry from 10 sec to 5 min.", true);
+        return;
+    }
+    state.pendingOpen = { durationSeconds: duration, ttlSeconds: expiry };
+    $("confirm-open-text").textContent = "Start watering on " + state.device.displayName + " for " + durationLabel(duration) + "?";
     showModal("confirm-open-modal", "btn-confirm-open");
 });
 $("btn-confirm-open").addEventListener("click", () => {
@@ -968,24 +1182,80 @@ $("cfg-enabled").addEventListener("change", () => {
     markConfigDirty();
 });
 $("cfg-max-duration").addEventListener("input", () => {
-    state.configDraft.maxWateringDurationSeconds = $("cfg-max-duration").valueAsNumber;
+    state.configDraft.maxWateringDurationSeconds = readDuration(wateringLimitFields);
     markConfigDirty();
 });
 $("cfg-heartbeat").addEventListener("input", () => {
-    state.configDraft.heartbeatIntervalSeconds = $("cfg-heartbeat").valueAsNumber;
+    state.configDraft.heartbeatIntervalSeconds = readDuration(heartbeatFields);
     markConfigDirty();
 });
 $("btn-add-schedule").addEventListener("click", () => openScheduleModal());
 async function openWateringSettings() {
-    await setRoute({ page: "devices", deviceId: state.selectedDeviceId });
-    if (state.page === "devices" && state.configDraft) {
-        $("controller-settings").focus({ preventScroll: true });
-        $("controller-settings").scrollIntoView();
-    }
+    await openDeviceSettings(state.selectedDeviceId, "watering");
 }
 
 $("btn-watering-settings").addEventListener("click", openWateringSettings);
 $("btn-manual-settings").addEventListener("click", openWateringSettings);
+
+$("device-search").addEventListener("input", renderDeviceList);
+$("btn-back-to-devices").addEventListener("click", () => {
+    if (!canLeavePage()) return;
+    state.devicePanelOpen = false;
+    state.configDirty = false;
+    state.configDraft = null;
+    resetDeviceEdit();
+    renderDeviceSettings();
+    prepareConfigDraft();
+    $("device-search").focus();
+});
+
+for (const tab of deviceTabs) {
+    tab.addEventListener("click", () => selectDeviceTab(tab.dataset.deviceTab));
+    tab.addEventListener("keydown", (event) => {
+        const index = deviceTabs.indexOf(tab);
+        const next = {
+            ArrowRight: (index + 1) % deviceTabs.length,
+            ArrowLeft: (index + deviceTabs.length - 1) % deviceTabs.length,
+            Home: 0,
+            End: deviceTabs.length - 1
+        }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        if (selectDeviceTab(deviceTabs[next].dataset.deviceTab)) deviceTabs[next].focus();
+    });
+}
+
+$("device-details-form").addEventListener("input", () => {
+    state.deviceDirty = true;
+    showMessage("device-details-error", "");
+    updateDeviceEditControls();
+});
+$("device-details-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const displayName = $("device-display-name").value.trim();
+    if (!displayName) {
+        showMessage("device-details-error", "Enter a controller name.", true);
+        return;
+    }
+    saveDeviceEdit("details", { displayName, location: $("device-location").value.trim() || null });
+});
+
+$("device-connection-form").addEventListener("input", () => {
+    state.deviceDirty = true;
+    clearConnectionTest();
+    updateDeviceEditControls();
+});
+$("device-connection-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const body = connectionRequest();
+    if (body.fixedIp === "") {
+        showMessage("device-connection-feedback", "Enter a fixed IP address.", true);
+        return;
+    }
+    clearConnectionTest();
+    saveDeviceEdit("connection", body);
+});
+$("btn-test-connection").addEventListener("click", testDeviceConnection);
 
 $("schedule-form").addEventListener("input", (event) => {
     showMessage("sched-error", "");
@@ -1024,7 +1294,7 @@ $("schedule-form").addEventListener("submit", (event) => {
         return;
     }
     draft.maxWateringDurationSeconds = configuredLimit;
-    $("cfg-max-duration").value = configuredLimit;
+    writeDuration(wateringLimitFields, configuredLimit);
     draft.schedules = schedules;
     markConfigDirty();
     closeModal();
@@ -1037,17 +1307,15 @@ async function saveConfig() {
     if (!draft || state.configSaving) return;
     const settings = state.page === "devices";
     const errorId = configErrorId();
-    for (const id of ["cfg-max-duration", "cfg-heartbeat"]) {
-        const input = $(id);
-        if (!input.checkValidity()) {
-            if (settings) {
-                input.closest("details").open = true;
-                input.reportValidity();
-            } else {
-                showMessage(errorId, "Review the controller limits in Devices before saving.", true);
-            }
-            return;
-        }
+    if (!Number.isFinite(draft.maxWateringDurationSeconds) || draft.maxWateringDurationSeconds < 1
+        || draft.maxWateringDurationSeconds > maxDurationSeconds) {
+        showMessage(errorId, "Choose a maximum run time from 1 sec to 2 hr.", true);
+        return;
+    }
+    if (!Number.isFinite(draft.heartbeatIntervalSeconds) || draft.heartbeatIntervalSeconds < 10
+        || draft.heartbeatIntervalSeconds > 3600) {
+        showMessage(errorId, "Choose a heartbeat interval from 10 sec to 1 hr.", true);
+        return;
     }
     const validationError = validateSchedules(draft);
     if (validationError) {
@@ -1084,6 +1352,7 @@ $("btn-save-config").addEventListener("click", saveConfig);
 $("btn-save-settings").addEventListener("click", saveConfig);
 
 $("btn-open-register").addEventListener("click", () => {
+    if (!canLeavePage()) return;
     $("register-form").reset();
     $("btn-submit-register").disabled = false;
     showMessage("reg-error", "");

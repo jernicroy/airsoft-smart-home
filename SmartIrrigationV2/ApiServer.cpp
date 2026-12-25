@@ -4,6 +4,49 @@
 #include <ArduinoJson.h>
 #include <esp_timer.h>
 
+namespace {
+
+void writeDuration(JsonObject parent, const char* field, uint64_t seconds) {
+    JsonObject duration = parent[field].to<JsonObject>();
+    duration["hours"] = seconds / 3600;
+    duration["minutes"] = (seconds / 60) % 60;
+    duration["seconds"] = seconds % 60;
+}
+
+bool readDuration(JsonVariantConst total, JsonVariantConst parts, uint32_t& seconds) {
+    if (!total.isNull() && !total.is<uint32_t>()) return false;
+    if (parts.isNull()) {
+        if (total.isNull()) return false;
+        seconds = total.as<uint32_t>();
+        return true;
+    }
+    if (!parts.is<JsonObjectConst>()) return false;
+    JsonVariantConst hours = parts["hours"];
+    JsonVariantConst minutes = parts["minutes"];
+    JsonVariantConst remainder = parts["seconds"];
+    if ((!hours.isNull() && !hours.is<uint32_t>()) || (!minutes.isNull() && !minutes.is<uint32_t>())
+        || (!remainder.isNull() && !remainder.is<uint32_t>()) || minutes.as<uint32_t>() > 59
+        || remainder.as<uint32_t>() > 59) {
+        return false;
+    }
+
+    uint64_t result = (uint64_t)hours.as<uint32_t>() * 3600 + minutes.as<uint32_t>() * 60 + remainder.as<uint32_t>();
+    if (result > UINT32_MAX || (!total.isNull() && result != total.as<uint32_t>())) return false;
+    seconds = (uint32_t)result;
+    return true;
+}
+
+bool normalizeDuration(JsonObject parent, const char* secondsField, const char* durationField) {
+    if (parent[durationField].isNull()) return true;
+    uint32_t seconds = 0;
+    if (!readDuration(parent[secondsField], parent[durationField], seconds)) return false;
+    parent[secondsField] = seconds;
+    parent.remove(durationField);
+    return true;
+}
+
+}
+
 // ===============================
 // Constructor
 // ===============================
@@ -190,11 +233,21 @@ void ApiServer::handleHealth() {
 
 void ApiServer::handleGetConfig() {
 
-    server.send(
-        200,
-        "application/json",
-        configManager.getConfig()
-    );
+    String stored = configManager.getConfig();
+    JsonDocument config;
+    if (deserializeJson(config, stored)) {
+        server.send(200, "application/json", stored);
+        return;
+    }
+    JsonObject settings = config.as<JsonObject>();
+    writeDuration(settings, "maxWateringDuration", settings["maxWateringDurationSeconds"].as<uint32_t>());
+    writeDuration(settings, "heartbeatInterval", settings["heartbeatIntervalSeconds"].as<uint32_t>());
+    for (JsonObject schedule : settings["schedules"].as<JsonArray>()) {
+        writeDuration(schedule, "duration", schedule["durationSeconds"].as<uint32_t>());
+    }
+    String output;
+    serializeJson(config, output);
+    server.send(200, "application/json", output);
 }
 
 // ===============================
@@ -210,6 +263,27 @@ void ApiServer::handleUpdateConfig() {
     }
 
     String body = server.arg("plain");
+    if (body.length() > AppConfig::MAX_CONFIG_SIZE) {
+        sendError(413, "Configuration payload too large");
+        return;
+    }
+    JsonDocument payload;
+    if (!deserializeJson(payload, body) && payload.is<JsonObject>()) {
+        JsonObject settings = payload.as<JsonObject>();
+        if (!normalizeDuration(settings, "maxWateringDurationSeconds", "maxWateringDuration")
+            || !normalizeDuration(settings, "heartbeatIntervalSeconds", "heartbeatInterval")) {
+            sendError(400, "Configuration duration is invalid or disagrees with its seconds value");
+            return;
+        }
+        for (JsonObject schedule : settings["schedules"].as<JsonArray>()) {
+            if (!normalizeDuration(schedule, "durationSeconds", "duration")) {
+                sendError(400, "Schedule duration is invalid or disagrees with its seconds value");
+                return;
+            }
+        }
+        body = "";
+        serializeJson(payload, body);
+    }
     String error;
 
     ConfigResult result =
@@ -450,15 +524,12 @@ void ApiServer::handleOpenValve() {
         return;
     }
 
-    if (!doc["durationSeconds"].is<uint32_t>()) {
+    uint32_t duration = 0;
+    if (!readDuration(doc["durationSeconds"], doc["duration"], duration)) {
 
-        sendError(400, "Invalid durationSeconds");
-
+        sendError(400, "Send durationSeconds or a duration with hours, minutes and seconds");
         return;
     }
-
-    uint32_t duration =
-        doc["durationSeconds"].as<uint32_t>();
 
     const IrrigationConfig& config =
         configManager.getTypedConfig();
@@ -533,6 +604,7 @@ void ApiServer::handleOpenValve() {
     response["valveCommandedOpen"] = true;
 
     response["durationSeconds"] = duration;
+    writeDuration(response.as<JsonObject>(), "duration", duration);
 
     String json;
 
@@ -595,6 +667,7 @@ void ApiServer::handleGetStatus() {
 
     response["uptimeSeconds"] =
         (uint64_t)(esp_timer_get_time() / 1000000ULL);
+    writeDuration(response.as<JsonObject>(), "uptime", response["uptimeSeconds"].as<uint64_t>());
 
     // ===============================
     // Network information
@@ -685,14 +758,15 @@ void ApiServer::handleGetStatus() {
         watering["scheduleId"] = nullptr;
     }
 
-    watering["durationSeconds"] =
-        valveController.getDurationSeconds();
-
-    watering["elapsedSeconds"] =
-        valveController.getElapsedSeconds();
-
-    watering["remainingSeconds"] =
-        valveController.getRemainingSeconds();
+    uint32_t duration = valveController.getDurationSeconds();
+    uint32_t elapsed = valveController.getElapsedSeconds();
+    uint32_t remaining = valveController.getRemainingSeconds();
+    watering["durationSeconds"] = duration;
+    watering["elapsedSeconds"] = elapsed;
+    watering["remainingSeconds"] = remaining;
+    writeDuration(watering, "duration", duration);
+    writeDuration(watering, "elapsed", elapsed);
+    writeDuration(watering, "remaining", remaining);
 
     // ===============================
     // Send response
@@ -714,6 +788,10 @@ void ApiServer::handleGetDiagnostics() {
     JsonDocument response;
 
     diagnosticsManager.collect(response);
+    JsonObject system = response["system"].as<JsonObject>();
+    if (system["uptimeSeconds"].is<uint64_t>()) {
+        writeDuration(system, "uptime", system["uptimeSeconds"].as<uint64_t>());
+    }
 
     if (response.overflowed()) {
 

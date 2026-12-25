@@ -4,7 +4,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.MissingNode;
+import com.irrigation.platform.device.DeviceDtos.LanTestResponse;
+import com.irrigation.platform.device.DeviceDtos.LanTestStatus;
 import com.irrigation.platform.device.DeviceEntity;
+import com.irrigation.platform.device.DeviceLanAddress;
 import com.irrigation.platform.device.DeviceService;
 import com.irrigation.platform.integration.IntegrationDtos.RtcSnapshot;
 import com.irrigation.platform.integration.IntegrationDtos.WateringSnapshot;
@@ -25,15 +28,10 @@ import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.regex.Pattern;
 
 @Component
 public class DeviceLanClient {
 
-    private static final String OCTET = "(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])";
-    private static final Pattern PRIVATE_IPV4 = Pattern.compile(
-            "(?:10[.]" + OCTET + "|172[.](?:1[6-9]|2[0-9]|3[01])|192[.]168)(?:[.]" + OCTET + "){2}"
-    );
     private static final Duration TIMEOUT = Duration.ofMillis(1500);
     private static final Reply NOT_SENT = new Reply(0, MissingNode.getInstance(), false);
     private static final Reply UNCONFIRMED = new Reply(0, MissingNode.getInstance(), true);
@@ -59,21 +57,15 @@ public class DeviceLanClient {
     }
 
     public Optional<Connection> connect(DeviceEntity device) {
-        String ip = device.getLastIp();
-        if (!enabled || ip == null || !PRIVATE_IPV4.matcher(ip).matches()) {
-            return Optional.empty();
-        }
-
+        String ip = DeviceLanAddress.targetIp(device.getLanIpOverride(), device.getLastIp());
+        if (!enabled || ip == null) return Optional.empty();
         Connection connection = new Connection(ip, System.nanoTime() + TIMEOUT.toNanos());
         Reply probe = connection.send("GET", "/api/status", null);
-        JsonNode status = probe.body();
-        if (probe.statusCode() != 200 || !device.getDeviceId().equals(status.path("deviceId").asText())
-                || !status.path("configVersion").canConvertToInt() || !status.path("enabled").isBoolean()
-                || !status.path("watering").path("valveCommandedOpen").isBoolean()
-                || !status.path("rtc").isObject()) {
+        if (checkStatus(device, probe) != LanTestStatus.CONNECTED) {
             return Optional.empty();
         }
 
+        JsonNode status = probe.body();
         try {
             RtcSnapshot rtc = objectMapper.treeToValue(status.get("rtc"), RtcSnapshot.class);
             WateringSnapshot watering = objectMapper.treeToValue(status.get("watering"), WateringSnapshot.class);
@@ -85,6 +77,26 @@ public class DeviceLanClient {
         } catch (JsonProcessingException ex) {
             return Optional.empty();
         }
+    }
+
+    public LanTestResponse testConnection(DeviceEntity device, String fixedIp) {
+        String ip = DeviceLanAddress.targetIp(fixedIp, device.getLastIp());
+        if (!enabled) return new LanTestResponse(ip, LanTestStatus.DISABLED);
+        if (ip == null) return new LanTestResponse(null, LanTestStatus.NO_ADDRESS);
+        Connection connection = new Connection(ip, System.nanoTime() + TIMEOUT.toNanos());
+        return new LanTestResponse(ip, checkStatus(device, connection.send("GET", "/api/status", null)));
+    }
+
+    private static LanTestStatus checkStatus(DeviceEntity device, Reply probe) {
+        if (probe.statusCode() == 0) return LanTestStatus.UNREACHABLE;
+        JsonNode status = probe.body();
+        if (probe.statusCode() != 200 || !status.path("deviceId").isTextual()) return LanTestStatus.INVALID_RESPONSE;
+        if (!device.getDeviceId().equals(status.get("deviceId").asText())) return LanTestStatus.WRONG_DEVICE;
+        if (!status.path("configVersion").canConvertToInt() || !status.path("enabled").isBoolean()
+                || !status.path("watering").path("valveCommandedOpen").isBoolean() || !status.path("rtc").isObject()) {
+            return LanTestStatus.INVALID_RESPONSE;
+        }
+        return LanTestStatus.CONNECTED;
     }
 
     public record Reply(int statusCode, JsonNode body, boolean mayHaveExecuted) {
