@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Irrigation Console</title>
+    <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Login View -->
+    <main id="login-view" class="login-shell hidden">
+        <section class="login-card">
+            <div class="brand-mark">
+                <span class="brand-mark-icon" aria-hidden="true"></span>
+                <div>
+                    <h1>Smart Irrigation</h1>
+                    <p class="muted">Sign in to manage watering</p>
+                </div>
+            </div>
+            <form id="login-form" class="stack">
+                <label class="field">
+                    <span>Username</span>
+                    <input type="text" id="login-username" autocomplete="username" required value="admin">
+                </label>
+                <label class="field">
+                    <span>Password</span>
+                    <input type="password" id="login-password" autocomplete="current-password" required>
+                </label>
+                <p id="login-error" class="form-error hidden"></p>
+                <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+            </form>
+        </section>
+    </main>
+
+    <div id="app-view" class="app-shell hidden">
+        <aside class="sidebar">
+            <div class="brand-inline">
+                <span class="brand-mark-icon" aria-hidden="true"></span>
+                <span>Smart Irrigation</span>
+            </div>
+            <nav class="app-nav" aria-label="Main menu">
+                <a href="/devices" data-page="overview">Overview</a>
+                <a href="/devices" data-page="water-now">Water Now</a>
+                <a href="/devices" data-page="schedules">Schedules</a>
+                <a href="/devices" data-page="activity">Activity</a>
+                <a href="/devices" data-page="devices">Devices</a>
+            </nav>
+        </aside>
+
+        <div class="workspace">
+            <div class="workspace-header">
+                <header class="topbar">
+                    <div class="device-switcher">
+                        <label for="device-select">Controller</label>
+                        <select id="device-select"></select>
+                        <span id="availability-pill" class="pill pill-neutral"></span>
+                    </div>
+                    <div class="topbar-actions">
+                        <button id="btn-refresh" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+                        <button id="btn-logout" class="btn btn-ghost btn-sm" type="button">Sign out</button>
+                    </div>
+                </header>
+
+                <div id="watering-banner" class="watering-banner hidden">
+                    <p>
+                        <strong id="watering-banner-status" role="status"></strong>
+                        <span id="watering-banner-countdown"></span>
+                    </p>
+                    <button id="btn-quick-stop" class="btn btn-danger" type="button">Stop Watering</button>
+                </div>
+            </div>
+
+            <main id="main-content" class="page-content">
+                <h1 id="page-title" tabindex="-1">Overview</h1>
+                <p id="page-error" class="form-error hidden" role="alert"></p>
+
+                <section class="page-panel hidden" data-panel="overview">
+                    <div class="card overview-card">
+                        <div class="card-header">
+                            <div>
+                                <h2 id="device-title">Controller</h2>
+                                <p id="device-subtitle" class="muted"></p>
+                            </div>
+                            <span id="valve-state-badge" class="pill pill-neutral"></span>
+                        </div>
+                        <div class="valve-hero" id="valve-hero">
+                            <div class="valve-hero-row">
+                                <div>
+                                    <div class="label">Watering mode</div>
+                                    <div id="valve-mode-text" class="hero-value">Idle</div>
+                                </div>
+                                <div class="countdown-box">
+                                    <div class="label">Time remaining</div>
+                                    <div id="valve-countdown" class="countdown-value">00:00</div>
+                                </div>
+                            </div>
+                            <div class="progress-track" aria-hidden="true">
+                                <div id="valve-progress-bar" class="progress-fill"></div>
+                            </div>
+                        </div>
+                        <div class="overview-footer">
+                            <span id="last-seen-label" class="muted small"></span>
+                            <a class="btn btn-primary" href="/devices" data-page="water-now">Water Now</a>
+                        </div>
+                    </div>
+                    <p class="muted small panel-note">The valve status shows the relay command. Local schedules can run while the controller is offline.</p>
+                </section>
+
+                <section class="page-panel hidden" data-panel="water-now">
+                    <div class="card control-card">
+                        <div class="stack">
+                            <div>
+                                <h2>Watering duration</h2>
+                                <div class="preset-row" aria-label="Duration presets">
+                                    <button type="button" class="chip" data-duration="30" aria-pressed="false">30 sec</button>
+                                    <button type="button" class="chip active" data-duration="60" aria-pressed="true">1 min</button>
+                                    <button type="button" class="chip" data-duration="300" aria-pressed="false">5 min</button>
+                                    <button type="button" class="chip" data-duration="600" aria-pressed="false">10 min</button>
+                                    <button type="button" class="chip" data-duration="900" aria-pressed="false">15 min</button>
+                                    <button type="button" class="chip hidden" data-duration="7200" aria-pressed="false">2 hr</button>
+                                </div>
+                            </div>
+                            <label class="field short-field">
+                                <span>Duration in seconds</span>
+                                <input type="number" id="manual-duration" min="1" max="7200" value="60" aria-describedby="manual-limit" required>
+                            </label>
+                            <div class="action-row">
+                                <span id="manual-limit" class="muted small"></span>
+                                <button id="btn-manual-settings" class="btn btn-ghost btn-sm hidden" type="button">Watering settings</button>
+                            </div>
+                            <details class="advanced">
+                                <summary>Advanced</summary>
+                                <label class="field short-field">
+                                    <span>Queued start expires after (seconds)</span>
+                                    <input type="number" id="command-ttl" min="10" max="300" value="60" required>
+                                </label>
+                            </details>
+                            <div class="action-row">
+                                <button id="btn-open-valve" class="btn btn-primary" type="button" disabled>Start Watering</button>
+                                <button id="btn-close-valve" class="btn btn-danger" type="button" disabled>Stop Watering</button>
+                            </div>
+                            <p id="manual-feedback" class="muted small hidden" role="status"></p>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="page-panel hidden" data-panel="schedules">
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>Watering schedules</h2>
+                                <p id="schedule-timezone" class="muted small"></p>
+                            </div>
+                            <button id="btn-add-schedule" class="btn btn-secondary" type="button" disabled>Add schedule</button>
+                        </div>
+                        <div id="schedule-live-run" class="schedule-live-run hidden">
+                            <strong>Scheduled watering</strong>
+                            <span id="schedule-live-elapsed" class="small"></span>
+                        </div>
+                        <div id="watering-settings-notice" class="settings-notice hidden">
+                            <span id="watering-settings-message"></span>
+                            <button id="btn-watering-settings" class="btn btn-ghost btn-sm" type="button">Watering settings</button>
+                        </div>
+                        <fieldset id="schedule-fields" class="config-fields" disabled>
+                            <p id="schedule-planning-note" class="planning-note hidden">Weekly and one-time schedules are saved as plans. Daily plans can sync when their duration fits the controller’s configured watering limit.</p>
+                            <div id="schedule-list" class="schedule-list"></div>
+                        </fieldset>
+                        <p id="config-error-banner" class="form-error hidden" role="alert"></p>
+                        <div class="save-row">
+                            <div class="config-status">
+                                <span id="config-sync-pill" class="pill pill-neutral hidden"></span>
+                                <span id="unsaved-label" class="muted small hidden">Unsaved changes</span>
+                            </div>
+                            <button id="btn-save-config" class="btn btn-primary" type="button" disabled>Save schedules</button>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="page-panel hidden" data-panel="activity">
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Watering history</h2>
+                            <div class="history-filter">
+                                <label class="field">
+                                    <span>Date (controller time)</span>
+                                    <input type="date" id="run-history-date">
+                                </label>
+                                <button id="btn-clear-run-date" class="btn btn-ghost btn-sm hidden" type="button">All dates</button>
+                            </div>
+                        </div>
+                        <dl id="run-summary" class="run-summary hidden">
+                            <div><dt>Recorded runs</dt><dd id="run-count"></dd></div>
+                            <div><dt>Measured run time</dt><dd id="run-total-time"></dd></div>
+                            <div><dt>Incomplete runs</dt><dd id="run-incomplete-count"></dd></div>
+                        </dl>
+                        <p id="run-storage-notice" class="planning-note hidden"></p>
+                        <p id="run-history-error" class="form-error hidden" role="alert"></p>
+                        <ul id="run-history-list" class="command-list"></ul>
+                        <div class="history-pages">
+                            <button id="btn-newest-runs" class="btn btn-ghost btn-sm hidden" type="button">Newest runs</button>
+                            <button id="btn-older-runs" class="btn btn-ghost btn-sm hidden" type="button">Older runs</button>
+                        </div>
+                    </div>
+                    <div class="card activity-card">
+                        <div class="card-header"><h2>Recent commands</h2></div>
+                        <ul id="command-list" class="command-list"></ul>
+                    </div>
+                </section>
+
+                <section class="page-panel hidden" data-panel="devices">
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Controllers</h2>
+                            <button id="btn-open-register" class="btn btn-secondary" type="button">Register device</button>
+                        </div>
+                        <ul id="controller-list" class="controller-list"></ul>
+                    </div>
+                    <div id="device-details" class="card hidden">
+                        <div class="card-header">
+                            <div>
+                                <h2 id="details-title">Controller details</h2>
+                                <p id="details-id" class="muted small"></p>
+                            </div>
+                            <button id="btn-sync-rtc" class="btn btn-secondary" type="button">Sync Clock</button>
+                        </div>
+                        <div class="metrics-grid">
+                            <div class="metric">
+                                <span class="label">Clock (<span id="rtc-tz"></span>)</span>
+                                <strong id="rtc-time"></strong>
+                                <span id="rtc-status-text" class="small muted"></span>
+                            </div>
+                            <div class="metric">
+                                <span class="label">Network</span>
+                                <strong id="net-ip"></strong>
+                                <span id="net-signal" class="small muted"></span>
+                            </div>
+                            <div class="metric">
+                                <span class="label">Uptime and Firmware</span>
+                                <strong id="sys-uptime"></strong>
+                                <span id="sys-fw" class="small muted"></span>
+                            </div>
+                            <div class="metric">
+                                <span class="label">Configuration</span>
+                                <strong id="cfg-version-summary"></strong>
+                                <span id="cfg-sync-status" class="small muted"></span>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="controller-settings" class="card hidden" tabindex="-1" aria-labelledby="controller-settings-title">
+                        <div class="card-header"><h2 id="controller-settings-title">Watering settings</h2></div>
+                        <fieldset id="controller-settings-fields" class="config-fields" disabled>
+                            <div>
+                                <label class="switch-field master-switch">
+                                    <input type="checkbox" id="cfg-enabled" aria-describedby="watering-control-help">
+                                    <span>Allow watering</span>
+                                </label>
+                                <p id="watering-control-help" class="settings-help muted small">Applies to every schedule and manual start on this controller.</p>
+                            </div>
+                            <details class="advanced">
+                                <summary>Advanced controller settings</summary>
+                                <div class="settings-grid">
+                                    <label class="field">
+                                        <span>Maximum time per run (seconds)</span>
+                                        <input type="number" id="cfg-max-duration" min="1" max="7200" value="7200" required>
+                                    </label>
+                                    <label class="field">
+                                        <span>Heartbeat interval (seconds)</span>
+                                        <input type="number" id="cfg-heartbeat" min="10" max="3600" value="60" required>
+                                    </label>
+                                </div>
+                            </details>
+                            <p id="settings-schedule-impact" class="planning-note hidden"></p>
+                        </fieldset>
+                        <p id="settings-error-banner" class="form-error hidden" role="alert"></p>
+                        <div class="save-row">
+                            <span id="settings-unsaved-label" class="muted small hidden">Unsaved changes</span>
+                            <button id="btn-save-settings" class="btn btn-primary" type="button" disabled>Save settings</button>
+                        </div>
+                    </div>
+                </section>
+            </main>
+        </div>
+    </div>
+
+    <!-- Schedule Modal -->
+    <div id="schedule-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="schedule-modal-title">
+        <div class="modal-card">
+            <h3 id="schedule-modal-title">Add Schedule</h3>
+            <form id="schedule-form" class="stack">
+                <input type="hidden" id="sched-edit-index" value="-1">
+                <label class="field">
+                    <span>Repeat</span>
+                    <select id="sched-frequency">
+                        <option value="DAILY">Every day</option>
+                        <option value="WEEKLY">Weekly</option>
+                        <option value="ONCE">One-time</option>
+                    </select>
+                </label>
+                <fieldset id="sched-weekdays" class="weekday-field hidden">
+                    <legend>Days of the week</legend>
+                    <div class="weekday-picker">
+                        <label><input type="checkbox" value="MONDAY" aria-label="Monday"><span>Mon</span></label>
+                        <label><input type="checkbox" value="TUESDAY" aria-label="Tuesday"><span>Tue</span></label>
+                        <label><input type="checkbox" value="WEDNESDAY" aria-label="Wednesday"><span>Wed</span></label>
+                        <label><input type="checkbox" value="THURSDAY" aria-label="Thursday"><span>Thu</span></label>
+                        <label><input type="checkbox" value="FRIDAY" aria-label="Friday"><span>Fri</span></label>
+                        <label><input type="checkbox" value="SATURDAY" aria-label="Saturday"><span>Sat</span></label>
+                        <label><input type="checkbox" value="SUNDAY" aria-label="Sunday"><span>Sun</span></label>
+                    </div>
+                </fieldset>
+                <label id="sched-date-field" class="field hidden">
+                    <span>Date</span>
+                    <input type="date" id="sched-date" min="0001-01-01" max="9999-12-31" disabled>
+                </label>
+                <div class="schedule-time-fields">
+                    <label class="field">
+                        <span>Start time</span>
+                        <input type="time" id="sched-time" step="60" required value="07:00">
+                    </label>
+                    <label class="field">
+                        <span>End time</span>
+                        <input type="time" id="sched-end-time" step="1" required>
+                    </label>
+                </div>
+                <fieldset class="duration-field" aria-describedby="sched-duration-limit">
+                    <legend>Duration</legend>
+                    <div class="duration-parts">
+                        <label class="field">
+                            <span>Hours</span>
+                            <input type="number" id="sched-hours" min="0" max="23" inputmode="numeric" required>
+                        </label>
+                        <label class="field">
+                            <span>Minutes</span>
+                            <input type="number" id="sched-minutes" min="0" max="59" inputmode="numeric" required>
+                        </label>
+                        <label class="field">
+                            <span>Seconds</span>
+                            <input type="number" id="sched-seconds" min="0" max="59" inputmode="numeric" required>
+                        </label>
+                    </div>
+                    <p id="sched-duration-limit" class="muted small"></p>
+                </fieldset>
+                <p id="sched-window" class="schedule-window-preview"></p>
+                <p id="sched-planning-note" class="planning-note hidden">This schedule will stay in the planner until the controller supports it.</p>
+                <label id="sched-raise-limit-field" class="switch-field hidden">
+                    <input type="checkbox" id="sched-raise-limit" disabled>
+                    <span id="sched-raise-limit-label"></span>
+                </label>
+                <p id="sched-error" class="form-error hidden" role="alert"></p>
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-ghost" data-close-modal="schedule-modal">Cancel</button>
+                    <button type="submit" id="sched-apply" class="btn btn-primary">Add to list</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Confirm Manual Open Modal -->
+    <div id="confirm-open-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-open-title">
+        <div class="modal-card">
+            <h3 id="confirm-open-title">Confirm manual watering</h3>
+            <p id="confirm-open-text" class="muted"></p>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-ghost" data-close-modal="confirm-open-modal">Cancel</button>
+                <button type="button" id="btn-confirm-open" class="btn btn-primary">Start Watering</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Register Device Modal -->
+    <div id="register-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="register-title">
+        <div class="modal-card">
+            <h3 id="register-title">Register controller</h3>
+            <form id="register-form" class="stack">
+                <label class="field">
+                    <span>Device ID (immutable, e.g. ESP-Garden-02)</span>
+                    <input type="text" id="reg-device-id" required pattern="[A-Za-z0-9_\-]+">
+                </label>
+                <label class="field">
+                    <span>Display Name</span>
+                    <input type="text" id="reg-display-name" required>
+                </label>
+                <label class="field">
+                    <span>Location / Zone</span>
+                    <input type="text" id="reg-location" placeholder="Terrace / Backyard">
+                </label>
+                <label class="field">
+                    <span>Timezone</span>
+                    <input type="text" id="reg-timezone" value="Asia/Kolkata" required>
+                </label>
+                <div id="reg-token-box" class="token-box hidden">
+                    <div class="label">Device Token (shown once — copy to Secrets.h)</div>
+                    <code id="reg-token-value"></code>
+                </div>
+                <p id="reg-error" class="form-error hidden"></p>
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-ghost" data-close-modal="register-modal">Close</button>
+                    <button type="submit" id="btn-submit-register" class="btn btn-primary">Register</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script type="module" src="/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# Firmware secrets (never commit)
+SmartIrrigationV2/Secrets.h
+
+# Backend build & local secrets
+backend/target/
+backend/.m2/
+backend/src/main/resources/application-local.yml
+backend/src/main/resources/application-local.properties
+
+# IDE & OS files
+.idea/
+*.iml
+.vscode/
+*.log
+.DS_Store
+Thumbs.db

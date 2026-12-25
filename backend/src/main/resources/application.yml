@@ -1,0 +1,38 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: smart-irrigation-platform
+  config:
+    import:
+      - optional:classpath:application-local.yml
+      - optional:file:./application-local.yml
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:smart_irrigation}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+irrigation:
+  security:
+    owner-username: ${APP_ADMIN_USER:admin}
+    owner-password: ${APP_ADMIN_PASSWORD:admin123}
+  device:
+    lan-push-enabled: ${IRRIGATION_LAN_PUSH_ENABLED:true}
+    stale-multiplier: 2.5
+    offline-multiplier: 4.0
+  command:
+    default-ttl-seconds: 60
+    max-ttl-seconds: 300
