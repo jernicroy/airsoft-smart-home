@@ -1,0 +1,52 @@
+name: smart-irrigation
+services:
+  db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    mem_limit: 256m
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=20"]
+    environment:
+      POSTGRES_DB: smart_irrigation
+      POSTGRES_USER: irrigation
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Missing DB password}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - /srv/databases/postgresql/smart-irrigation:/var/lib/postgresql/data
+    # A non-internal bridge enables the loopback port used by SSH tunnels.
+    networks: [db_access, database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "irrigation", "-d", "smart_irrigation"]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+  backend:
+    image: smart-irrigation:${RELEASE:?Missing release}
+    restart: unless-stopped
+    mem_limit: 512m
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [default, database]
+    ports:
+      - "${LAN_IP:?Missing LAN IP}:8082:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_HOST: db
+      DB_NAME: smart_irrigation
+      DB_USER: irrigation
+      DB_PASSWORD: ${DB_PASSWORD:?Missing DB password}
+      APP_ADMIN_USER: ${APP_ADMIN_USER:?Missing admin}
+      APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:?Missing password}
+      JAVA_TOOL_OPTIONS: -Xms128m -Xmx256m -XX:+UseSerialGC -XX:ActiveProcessorCount=2
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "8", "http://localhost:8080/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      start_period: 150s
+      retries: 5
+networks:
+  db_access: {}
+  database:
+    internal: true
+  default: {}

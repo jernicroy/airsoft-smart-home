@@ -97,6 +97,7 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/",
                                 "/index.html",
+                                "/actuator/health",
                                 "/devices",
                                 "/devices/{deviceId}/overview",
                                 "/devices/{deviceId}/water-now",

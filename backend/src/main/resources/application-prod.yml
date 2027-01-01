@@ -1,0 +1,14 @@
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      connection-timeout: 5000
+irrigation:
+  bootstrap:
+    enabled: false
+  security:
+    owner-password: ${APP_ADMIN_PASSWORD}
+management:
+  endpoints.web.exposure.include: health
+  endpoint.health.show-details: never
